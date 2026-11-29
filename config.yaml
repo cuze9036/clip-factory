@@ -128,6 +128,20 @@ schedule:
   slot_jitter_min: 12             # each post goes out at a random time up to 12 min before/after its slot
   youtube_uploads_per_day: 10     # an upload costs 100 quota units of the default 10,000 a day (Google, 2026)
 
+research:                         # how the best clippers do it, studied from YouTube (research.py, !research)
+  enabled: true
+  every_days: 7
+  max_videos: 18                  # watched per run (each video only once, ever)
+  per_query: 3
+  max_watch_s: 1200
+  topics: ["GTA 6"]               # the niche's most-viewed Shorts are studied too (plus running campaigns' topics)
+  tutorial_queries:
+    - "how to make viral clips clipping tutorial"
+    - "clipping campaigns how to get views whop"
+    - "short form video editing retention hook tips"
+    - "how top clippers edit streamer clips"
+    - "tiktok shorts captions editing tips viral"
+
 boost:                            # a running campaign that hasn't earned this much yet makes and posts clips faster
   enabled: true
   until_earned_usd: 50
@@ -150,7 +164,8 @@ qa:                               # the AI watches every finished clip before an
   max_fixes: 2                    # then it goes to review with the problems listed (never auto-approved)
 
 review:
-  auto_approve_score: 9           # clips the AI scores this high post by themselves; 11 = review everything
+  auto_approve_score: 0           # every clip posts by itself unless the AI check finds it broken (owner, 29 Nov:
+                                  # "something is better than nothing"); 9 = only top clips, 11 = review everything
   dashboard_url: http://127.0.0.1:8787
 
 discovery:                        # finds new clipping campaigns and suggests them on Discord

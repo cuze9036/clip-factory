@@ -315,6 +315,15 @@ def run_once():
                 insights.run()
             except Exception as e:
                 db.log(None, f"Weekly review failed: {str(e)[:200]}", "warn")
+    rs = config.section("research")
+    if rs.get("enabled", True):
+        from . import research
+        if research.due():
+            try:
+                research.run()   # how the best clippers do it, from YouTube (data/learning/research.md)
+            except Exception as e:
+                db.kv_set("research_last_run", iso(utcnow()))
+                db.log(None, f"Research failed: {str(e)[:200]}", "warn")
     st = config.section("study")
     if st.get("enabled", True) and _due("study_last_run", st.get("every_hours", 24) * 60):
         try:

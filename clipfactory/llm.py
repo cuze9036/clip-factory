@@ -342,6 +342,6 @@ def rules_block(campaign):
     rules = list(campaign.get("rules") or []) + guide.lines(campaign)
     block = ("\n\nCampaign rules and guide from the creator (follow them):\n" + "\n".join(f"- {r}" for r in rules)
              if rules else "")
-    from . import study
-    # what the weekly review and the daily study learned from our own views
-    return block + insights.tips_block() + study.block()
+    from . import research, study
+    # what the best clippers do (YouTube research) + what our own views taught us (weekly review, daily study)
+    return block + research.block() + insights.tips_block() + study.block()

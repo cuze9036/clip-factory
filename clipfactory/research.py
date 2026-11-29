@@ -110,21 +110,36 @@ def _validate_merge(d):
 def transcript(video_id, max_chars=30000):
     """What is said in a YouTube video (its English subtitles, auto ones too), or "" (no login, no API key)."""
     import re
-    import requests
+    import tempfile
+    from pathlib import Path
     from yt_dlp import YoutubeDL
-    with YoutubeDL({"quiet": True, "noprogress": True, "skip_download": True}) as y:
-        info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
-    for pool in (info.get("subtitles") or {}, info.get("automatic_captions") or {}):
-        lang = next((k for k in pool if k == "en" or k.startswith("en-")), None) or next(
-            (k for k in pool if k.startswith("en")), None)
-        fmt = next((f for f in pool.get(lang) or [] if f.get("ext") == "json3"), None)
-        if not fmt:
-            continue
-        data = requests.get(fmt["url"], timeout=30).json()
-        words = ["".join(seg.get("utf8", "") for seg in ev.get("segs") or []) for ev in data.get("events") or []]
-        text = re.sub(r"\s+", " ", " ".join(words)).strip()
-        if len(text) > 200:
-            return text[:max_chars]
+    # yt-dlp fetches the subtitle file itself (YouTube refuses the plain subtitle link without its extra tokens)
+    with tempfile.TemporaryDirectory() as d:
+        opts = {"quiet": True, "noprogress": True, "skip_download": True, "writesubtitles": True,
+                "ignoreerrors": True,   # YouTube sometimes says "too many requests": that video is tried next run
+                "writeautomaticsub": True, "subtitleslangs": ["en", "en-orig"],
+                "subtitlesformat": "vtt/srv3/json3/best", "outtmpl": str(Path(d) / "%(id)s.%(ext)s")}
+        with YoutubeDL(opts) as y:
+            y.download([f"https://www.youtube.com/watch?v={video_id}"])
+        files = sorted(Path(d).glob(f"{video_id}*"), key=lambda p: (".en." not in p.name, p.name))
+        for f in files:
+            raw = f.read_text(encoding="utf-8", errors="replace")
+            if f.suffix == ".json3":
+                import json as _json
+                ev = _json.loads(raw).get("events") or []
+                text = " ".join("".join(s.get("utf8", "") for s in e.get("segs") or []) for e in ev)
+            else:   # vtt / srv3: drop timings, tags and the repeated rolling lines of auto captions
+                lines, last = [], ""
+                for ln in raw.splitlines():
+                    ln = re.sub(r"<[^>]+>", "", ln).strip()
+                    if not ln or "-->" in ln or ln.startswith(("WEBVTT", "Kind:", "Language:")) or ln == last:
+                        continue
+                    lines.append(ln)
+                    last = ln
+                text = " ".join(lines)
+            text = re.sub(r"\s+", " ", text).strip()
+            if len(text) > 200:
+                return text[:max_chars]
     return ""
 
 

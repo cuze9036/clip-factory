@@ -135,10 +135,12 @@ research:                         # how the best clippers do it, from YouTube + 
   every_days: 3                   # each run studies only sources it hasn't seen, so the playbook keeps growing
   max_tutorials: 35               # YouTube tutorials per run, read from their subtitles by the free AI
   max_shorts: 20                  # the niche's most-viewed Shorts per run, watched by Gemini (<= 90 s)
-  max_articles: 30                # web articles per run (Bing), read by the free AI
+  max_articles: 30                # web articles per run (DuckDuckGo, headless), read by the free AI
   per_query: 4
   per_web_query: 3
   read_comments: true             # a viral Short's top comments go with it (what viewers react to)
+  gemini_shorts_per_day: 8        # Gemini's free quota is small: other Shorts are read as text
+  whisper_fallback: true          # no subtitles / YouTube refuses: download the audio, Whisper writes it
   pause_s: 8
   busy_wait_s: 95
   analyse_chars: 160000           # Gemini (thinking) reads everything studied so far for the playbook

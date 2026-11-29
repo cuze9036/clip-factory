@@ -116,8 +116,15 @@ WEB_QUERIES = [
 ]
 EXAMPLE_QUERIES = ["{t} shorts", "{t} edit #shorts", "{t} funny moments #shorts", "{t} reaction #shorts"]
 EXTRA_NICHES = ["streamer clips", "podcast clips"]   # the formats clipping campaigns pay for most
-SKIP_SITES = re.compile(r"(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|reddit\.com|x\.com|"
-                        r"twitter\.com|pinterest\.|linkedin\.com|quora\.com|amazon\.|bing\.com|microsoft\.com)", re.I)
+SKIP_SITES = re.compile(r"(youtube\.com|youtu\.be|\.youtube|tiktok\.com|instagram\.com|facebook\.com|meta\.com|"
+                        r"reddit\.com|x\.com|twitter\.com|pinterest\.|linkedin\.com|quora\.com|amazon\.|bing\.com|"
+                        r"microsoft\.com|duckduckgo\.com|google\.|apple\.com|wikipedia\.org|britannica\.com|"
+                        r"merriam-webster|dictionary|steampowered|rockstargames\.com|clevelandclinic)", re.I)
+# never open adult / junk sites, whatever a search engine returns
+JUNK = re.compile(r"(porn|xxx|sex|xvideo|xhamster|nude|onlyfans|escort|casino|betting|hentai)", re.I)
+# a useful article is about short-form video: its title or address says so
+ON_TOPIC = re.compile(r"(short|reel|tiktok|clip|hook|retention|viral|caption|edit|algorithm|title|creator|"
+                      r"engagement|watch.?time|views)", re.I)
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
 
@@ -154,13 +161,39 @@ def search(query, n=8):
     return sorted(out, key=lambda v: -v["views"])
 
 
+def _ok_result(url, title):
+    from urllib.parse import urlparse
+    host = urlparse(url).netloc
+    return (url.startswith("http") and not SKIP_SITES.search(host) and not JUNK.search(url + " " + title)
+            and bool(ON_TOPIC.search(url + " " + title)))
+
+
 def web_search(query, n=6):
+    """Web results [{url, title}]: DuckDuckGo opened in a private headless browser (no login, no cookies);
+    Bing's plain page when that fails. Social, dictionary, adult and off-topic sites are dropped."""
+    from urllib.parse import quote_plus, unquote
+    try:
+        from . import whop_page
+        page = whop_page.render(f"https://html.duckduckgo.com/html/?q={quote_plus(query)}&kl=us-en", all_links=True)
+        _, _, tail = page.partition("\n\nLinks on the page:\n")
+        urls = [unquote(u.split("uddg=")[1].split("&")[0]) for u in tail.splitlines() if "uddg=" in u]
+        out = [{"url": u, "title": u.rstrip("/").rsplit("/", 1)[-1].replace("-", " ")[:100]}
+               for u in dict.fromkeys(urls)]
+        out = [x for x in out if _ok_result(x["url"], x["title"])]
+        if out:
+            return out[:n]
+    except Exception:
+        pass
+    return _bing(query, n)
+
+
+def _bing(query, n=6):
     """Web results [{url, title}] from Bing's public results page (no login, no API key)."""
     import base64
     import html
     from urllib.parse import parse_qs, urlparse
     import requests
-    r = requests.get("https://www.bing.com/search", params={"q": query, "setlang": "en", "cc": "us"},
+    r = requests.get("https://www.bing.com/search", params={"q": query, "setlang": "en", "cc": "us", "adlt": "strict"},
                      headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=25)
     out = []
     for blk in r.text.split('<li class="b_algo"')[1:]:
@@ -174,8 +207,9 @@ def web_search(query, n=6):
                 url = base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode() if u.startswith("a1") else ""
             except (ValueError, UnicodeDecodeError):
                 url = ""
-        if url.startswith("http") and not SKIP_SITES.search(urlparse(url).netloc):
-            out.append({"url": url, "title": html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()})
+        title = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+        if _ok_result(url, title):
+            out.append({"url": url, "title": title})
     return out[:n]
 
 
@@ -283,6 +317,26 @@ def top_comments(video_id, n=25):
     return [re.sub(r"\s+", " ", c.get("text") or "")[:160] for c in cs[:n] if c.get("text")]
 
 
+def listen(video_id, max_s=1200):
+    """When YouTube won't give subtitles: download the audio (first 20 min) and let Whisper (the GPU) write it down."""
+    import tempfile
+    from pathlib import Path
+    from yt_dlp import YoutubeDL
+    from yt_dlp.utils import download_range_func
+    from . import transcribe
+    with tempfile.TemporaryDirectory() as d:
+        opts = {"quiet": True, "noprogress": True, "format": "bestaudio[ext=m4a]/bestaudio/best",
+                "outtmpl": str(Path(d) / "a.%(ext)s"), "logger": _Log(),
+                "download_ranges": download_range_func(None, [(0, max_s)])}
+        with YoutubeDL(opts) as y:
+            y.download([f"https://www.youtube.com/watch?v={video_id}"])
+        files = list(Path(d).glob("a.*"))
+        if not files:
+            return ""
+        segs = transcribe.segments(files[0], translate=True)
+    return re.sub(r"\s+", " ", " ".join(x["text"] for x in segs)).strip()[:30000]
+
+
 TRANSCRIPT = """\n\nYou can't see the video here: this is everything said in it (its subtitles), titled {title!r}:
 {text}"""
 
@@ -313,9 +367,14 @@ def watch(video, kind, topic=""):
     if old:
         return old
     if kind == "tutorial":
-        text = transcript(video["id"])
-        if not text:
-            raise RuntimeError("no English subtitles")
+        try:
+            text = transcript(video["id"])
+        except RateLimited:
+            text = ""
+        if not text and _cfg().get("whisper_fallback", True):   # no subtitles / YouTube refused: listen to it
+            text = listen(video["id"])
+        if len(text) < 200:
+            raise RuntimeError("nothing said in it could be read")
         found, _ = llm.complete_json("research", WATCH_TUTORIAL.format(areas=list(AREAS))
                                      + TRANSCRIPT.format(title=video.get("title", ""), text=text), _validate_watch)
     else:
@@ -323,12 +382,39 @@ def watch(video, kind, topic=""):
         comments = ("\nIts most-liked comments (what viewers react to):\n" + "\n".join(f"- {c}" for c in cs)
                     if cs else "")
         end = min(float(video.get("duration") or 60), 90)
-        found, _ = llm.complete_json("research", WATCH_EXAMPLE.format(
-            areas=list(AREAS), topic=topic or "this niche", views=int(video.get("views") or 0),
-            title=video.get("title", ""), comments=comments), _validate_watch,
-            video={"url": f"https://www.youtube.com/watch?v={video['id']}", "start": 0, "end": max(5, end), "fps": 1})
+        prompt = WATCH_EXAMPLE.format(areas=list(AREAS), topic=topic or "this niche", views=int(video.get("views") or 0),
+                                      title=video.get("title", ""), comments=comments)
+        try:
+            if not _gemini_free():
+                raise llm.LLMError("gemini: 429 (today's research share is used; kept for the analysis)")
+            found, _ = llm.complete_json("research", prompt, _validate_watch, video={
+                "url": f"https://www.youtube.com/watch?v={video['id']}", "start": 0, "end": max(5, end), "fps": 1})
+            db.kv_set(_gem_key(), (db.kv_get(_gem_key()) or 0) + 1)
+        except llm.LLMError as e:
+            if not _busy(e):
+                raise
+            # Gemini out of quota: the free AI reads the Short instead (its title, what is said, its comments)
+            try:
+                said = transcript(video["id"])
+            except RateLimited:
+                said = ""
+            if not said and not cs:
+                raise
+            found, _ = llm.complete_json("research", prompt.replace(
+                "Watch it closely and explain", "You can't see it: from its title, what is said and its comments, "
+                "work out") + (f"\n\nWhat is said in it: {said[:4000]}" if said else ""), _validate_watch)
     return _save(video["id"], {**found, "video": {k: video.get(k) for k in ("id", "title", "views", "channel")},
                                "kind": kind, "topic": topic, "at": iso(utcnow())})
+
+
+def _gem_key():
+    return "research_gemini:" + utcnow().date().isoformat()
+
+
+def _gemini_free():
+    """Gemini's free quota is small: research watches at most `gemini_shorts_per_day` Shorts a day, so the
+    pipeline's own video work and the playbook analysis always have some left."""
+    return (db.kv_get(_gem_key()) or 0) < _cfg().get("gemini_shorts_per_day", 8)
 
 
 def read_article(item):
@@ -500,9 +586,12 @@ def run(send=True):
     sources = studied()
     if not sources:
         return "🔎 Research: nothing could be studied this time (the AI or YouTube was busy); trying again in 3 hours."
-    if not new and current().get("rules"):
+    if not new and current().get("rules") and str(current().get("analysed_by", "")).startswith("gemini"):
         return "🔎 Research: nothing new to study right now (YouTube / AI limits); the rulebook stays as it is."
     merged, by = analyse(sources)
+    if not by.startswith("gemini") and any(p["type"] == "gemini" for p in llm.providers()):
+        again = True   # Gemini was out of quota: it does the analysis again in a few hours
+        db.kv_set("research_last_run", iso(utcnow() - dt.timedelta(days=every) + dt.timedelta(hours=3)))
     counts = {k: sum(1 for s in sources if s["kind"] == k) for k in ("tutorial", "example", "article")}
     data = {**merged, "videos": counts["tutorial"] + counts["example"], "articles": counts["article"],
             "sources": len(sources), "analysed_by": by, "updated": iso(utcnow())}

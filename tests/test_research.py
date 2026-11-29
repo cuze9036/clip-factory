@@ -41,6 +41,7 @@ class ResearchTest(unittest.TestCase):
                 mock.patch.object(research, "top_comments", return_value=["the ending got me"]),
                 mock.patch.object(webpage, "read", return_value=PAGE),
                 mock.patch.object(research, "transcript", side_effect=subs),
+                mock.patch.object(research, "listen", side_effect=lambda v: "whisper heard: zoom in early " * 20),
                 mock.patch.object(llm, "complete_json", side_effect=ai), mock.patch("time.sleep")]
 
     def test_reads_tutorials_watches_shorts_reads_articles_once_and_builds_the_playbook(self):
@@ -111,7 +112,7 @@ class ResearchTest(unittest.TestCase):
         age = utcnow() - parse_iso(research.db.kv_get("research_last_run"))
         self.assertTrue(research.dt.timedelta(days=2) < age < research.dt.timedelta(days=3))   # due again in ~3 h
 
-    def test_youtube_rate_limit_stops_only_the_subtitles(self):
+    def test_youtube_refusing_subtitles_means_whisper_listens(self):
         from clipfactory import llm, research
         def ai(task, prompt, validate, video=None):
             if task == "research_merge":
@@ -125,18 +126,52 @@ class ResearchTest(unittest.TestCase):
         finally:
             for p in ps:
                 p.stop()
-        self.assertIn("next part runs in about 3 hours", msg)                     # tutorials wait, the rest went on
-        self.assertEqual({s["kind"] for s in research.studied()}, {"example", "article"})
+        self.assertIn("3 sources", msg)                                            # tutorial heard by Whisper
+        self.assertEqual({s["kind"] for s in research.studied()}, {"tutorial", "example", "article"})
 
     def test_bing_links_are_decoded_and_social_sites_skipped(self):
         import base64
         from clipfactory import research
-        enc = "a1" + base64.urlsafe_b64encode(b"https://blog.example.com/a").decode().rstrip("=")
+        enc = "a1" + base64.urlsafe_b64encode(b"https://blog.example.com/shorts-hooks").decode().rstrip("=")
         html = ('<li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;p=x&amp;u=' + enc
                 + '">Good <b>guide</b></a></h2></li><li class="b_algo"><h2><a href="https://www.tiktok.com/@x">'
                 'TikTok</a></h2></li>')
         with mock.patch("requests.get", return_value=mock.Mock(text=html)):
-            self.assertEqual(research.web_search("q"), [{"url": "https://blog.example.com/a", "title": "Good guide"}])
+            self.assertEqual(research._bing("q"), [{"url": "https://blog.example.com/shorts-hooks", "title": "Good guide"}])
+
+    def test_duckduckgo_results_without_junk(self):
+        from clipfactory import research, whop_page
+        links = ["https://duckduckgo.com/l/?uddg=" + u + "&rut=1" for u in [
+            "https%3A%2F%2Fvidiq.com%2Fblog%2Fviral-video-hooks-shorts%2F",
+            "https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FYouTube",
+            "https%3A%2F%2Fxxx-videos.example%2Fviral",
+            "https%3A%2F%2Fwww.healthsite.example%2Fflu-symptoms",
+        ]]
+        page = "text" + chr(10) * 2 + "Links on the page:" + chr(10) + chr(10).join(links)
+        with mock.patch.object(whop_page, "render", return_value=page):
+            self.assertEqual([x["url"] for x in research.web_search("q")],
+                             ["https://vidiq.com/blog/viral-video-hooks-shorts/"])
+
+    def test_gemini_share_used_up_means_free_ai_reads_the_short(self):
+        from clipfactory import llm, research
+        seen = []
+
+        def ai(task, prompt, validate, video=None):
+            seen.append(bool(video))
+            if task == "research_merge":
+                return merged(validate), "gemini"
+            return validate({"rules": [{"area": "titles", "rule": "Ask a question"}]}), "free-llm"
+        research.db.kv_set(research._gem_key(), 99)
+        ps = self._patches(research, llm, ai, lambda v: "lucia says wait for it " * 20)
+        for p in ps:
+            p.start()
+        try:
+            research.run(send=False)
+        finally:
+            for p in ps:
+                p.stop()
+        self.assertNotIn(True, seen)                 # nothing sent to Gemini to watch
+        self.assertIn("example", {s["kind"] for s in research.studied()})
 
     def test_analysis_tasks_ask_gemini_first_with_thinking(self):
         from clipfactory import config, llm

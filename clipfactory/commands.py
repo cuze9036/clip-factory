@@ -54,7 +54,7 @@ SLASH = {
     "fix": ("Fix what it can right now (retries, Telegram fallback) and explain errors", None),
     "check": ("Daily check now: problems and what to do", None),
     "insights": ("This week's review: what works, what doesn't, what to change", None),
-    "research": ("Study the best clippers on YouTube now and update the rulebook", None),
+    "research": ("Study the best clippers (YouTube + web) now and update the playbook", None),
     "study": ("What our clips taught us (daily study); type help for TikTok/X screenshots", "help (optional)"),
     "emails": ("Google audit emails from the last 7 days", None),
     "campaigns": ("Every campaign and its state", None),
@@ -499,7 +499,10 @@ def handle(text):
             return health.report()
         if cmd == "!research":
             from . import research
-            return research.run(send=False)
+            if not research.start():
+                return "🔎 Research is already running; its report comes in #ai-insights."
+            return ("🔎 Research started: YouTube tutorials, the niche's viral Shorts and web articles, then Gemini "
+                    "analyses all of it. It takes about an hour; the report comes in #ai-insights.")
         if cmd == "!study":
             from . import study
             if rest.strip().lower().startswith("help"):

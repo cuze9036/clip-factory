@@ -79,6 +79,8 @@ llm:
   # With ANTHROPIC_API_KEY set, Claude does only these thinking tasks (first), within its daily budget;
   # without the key, or once the budget is used up, the free AI does them.
   claude_tasks: [video_plan, reedit, insights, campaign_guide, campaign_check, diagnose]
+  # Gemini first (with thinking) for these: they read a lot at once (research playbook from every source)
+  gemini_tasks: [research_merge]
   providers:
     - name: claude
       type: anthropic
@@ -128,19 +130,21 @@ schedule:
   slot_jitter_min: 12             # each post goes out at a random time up to 12 min before/after its slot
   youtube_uploads_per_day: 10     # an upload costs 100 quota units of the default 10,000 a day (Google, 2026)
 
-research:                         # how the best clippers do it, studied from YouTube (research.py, !research)
+research:                         # how the best clippers do it, from YouTube + the web (research.py, !research)
   enabled: true
-  every_days: 7
-  max_videos: 18                  # watched per run (each video only once, ever)
-  per_query: 3
-  max_watch_s: 1200
-  topics: ["GTA 6"]               # the niche's most-viewed Shorts are studied too (plus running campaigns' topics)
-  tutorial_queries:
-    - "how to make viral clips clipping tutorial"
-    - "clipping campaigns how to get views whop"
-    - "short form video editing retention hook tips"
-    - "how top clippers edit streamer clips"
-    - "tiktok shorts captions editing tips viral"
+  every_days: 3                   # each run studies only sources it hasn't seen, so the playbook keeps growing
+  max_tutorials: 35               # YouTube tutorials per run, read from their subtitles by the free AI
+  max_shorts: 20                  # the niche's most-viewed Shorts per run, watched by Gemini (<= 90 s)
+  max_articles: 30                # web articles per run (Bing), read by the free AI
+  per_query: 4
+  per_web_query: 3
+  read_comments: true             # a viral Short's top comments go with it (what viewers react to)
+  pause_s: 8
+  busy_wait_s: 95
+  analyse_chars: 160000           # Gemini (thinking) reads everything studied so far for the playbook
+  topics: ["GTA 6"]               # niches whose viral Shorts are studied (plus running campaigns' topics)
+  extra_niches: ["streamer clips", "podcast clips"]
+  # tutorial_queries / web_queries: research.py has 24 + 12 built in; list them here to replace them
 
 boost:                            # a running campaign that hasn't earned this much yet makes and posts clips faster
   enabled: true

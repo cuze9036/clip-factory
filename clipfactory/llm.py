@@ -83,7 +83,7 @@ def parse_json(text):
         return json.loads(m.group(1))
 
 
-def _gemini(p, prompt, video):
+def _gemini(p, prompt, video, think=False):
     from google import genai
     from google.genai import types
 
@@ -111,6 +111,16 @@ def _gemini(p, prompt, video):
         media_resolution=(None if not video or video.get("image") else types.MediaResolution.MEDIA_RESOLUTION_MEDIUM if video.get("detail")
                           else types.MediaResolution.MEDIA_RESOLUTION_LOW),   # "detail": small text must be readable
     )
+    if think:   # the analysis tasks: let Gemini think it through first
+        try:
+            cfg.thinking_config = types.ThinkingConfig(thinking_level=p.get("thinking_level", "high"))
+            r = client.models.generate_content(model=p.get("think_model") or p["model"],
+                                               contents=types.Content(role="user", parts=parts), config=cfg)
+            return r.text
+        except Exception as e:
+            if "think" not in str(e).lower() and "INVALID_ARGUMENT" not in str(e):
+                raise
+            cfg.thinking_config = None   # this model can't take a thinking level: plain call
     r = client.models.generate_content(model=p["model"], contents=types.Content(role="user", parts=parts), config=cfg)
     return r.text
 
@@ -250,12 +260,16 @@ def complete_json(task, prompt, validate, video=None):
     tried = [p for p in tried if p["type"] != "anthropic"]
     if task in thinking and not video:
         tried = claude + tried
+    # the big analyses (research playbook): Gemini first, thinking, since it reads a lot at once
+    gem_first = task in set(config.section("llm").get("gemini_tasks") or []) and not video
+    if gem_first:
+        tried.sort(key=lambda p: p["type"] != "gemini")
     if all(p.get("optional") for p in tried):
         errors.append("no LLM provider configured (set GEMINI_API_KEY or FREE_LLM_* in .env)")
     for p in tried:
         for attempt in range(2):
             try:
-                text = (_gemini(p, prompt, video) if p["type"] == "gemini" else
+                text = (_gemini(p, prompt, video, think=gem_first) if p["type"] == "gemini" else
                         _claude(p, prompt) if p["type"] == "anthropic" else _openai(p, prompt))
                 data = validate(parse_json(text))
                 db.x("INSERT OR REPLACE INTO llm_cache(key, provider, response, created_at) VALUES(?,?,?,?)",

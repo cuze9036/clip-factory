@@ -319,12 +319,8 @@ def run_once():
     rs = config.section("research")
     if rs.get("enabled", True) and not os.environ.get("CLIPFACTORY_TESTING"):   # web + AI, never in tests
         from . import research
-        if research.due():
-            try:
-                research.run()   # how the best clippers do it, from YouTube (data/learning/research.md)
-            except Exception as e:
-                db.kv_set("research_last_run", iso(utcnow()))
-                db.log(None, f"Research failed: {str(e)[:200]}", "warn")
+        if research.due() and not research.running():
+            research.start()   # background thread: YouTube + web -> data/learning/research.md
     st = config.section("study")
     if st.get("enabled", True) and _due("study_last_run", st.get("every_hours", 24) * 60):
         try:

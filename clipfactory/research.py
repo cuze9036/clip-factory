@@ -107,20 +107,52 @@ def _validate_merge(d):
     return out
 
 
+def transcript(video_id, max_chars=30000):
+    """What is said in a YouTube video (its English subtitles, auto ones too), or "" (no login, no API key)."""
+    import re
+    import requests
+    from yt_dlp import YoutubeDL
+    with YoutubeDL({"quiet": True, "noprogress": True, "skip_download": True}) as y:
+        info = y.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    for pool in (info.get("subtitles") or {}, info.get("automatic_captions") or {}):
+        lang = next((k for k in pool if k == "en" or k.startswith("en-")), None) or next(
+            (k for k in pool if k.startswith("en")), None)
+        fmt = next((f for f in pool.get(lang) or [] if f.get("ext") == "json3"), None)
+        if not fmt:
+            continue
+        data = requests.get(fmt["url"], timeout=30).json()
+        words = ["".join(seg.get("utf8", "") for seg in ev.get("segs") or []) for ev in data.get("events") or []]
+        text = re.sub(r"\s+", " ", " ".join(words)).strip()
+        if len(text) > 200:
+            return text[:max_chars]
+    return ""
+
+
+TRANSCRIPT = """\n\nYou can't see the video here: this is everything said in it (its subtitles), titled {title!r}:
+{text}"""
+
+
 def watch(video, kind, topic=""):
-    """Gemini watches one video once; its findings are kept in data/learning/research/<id>.json."""
+    """One video, once; its findings are kept in data/learning/research/<id>.json.
+    A tutorial is read from its subtitles by the free AI (cheap, no Gemini quota); a Short is watched by Gemini."""
     f = folder() / f"{video['id']}.json"
     if f.exists():
         try:
             return json.loads(f.read_text(encoding="utf-8"))
         except ValueError:
             pass
-    end = min(float(video.get("duration") or 600), _cfg().get("max_watch_s", 1200))
-    prompt = (WATCH_TUTORIAL.format(areas=list(AREAS)) if kind == "tutorial" else
-              WATCH_EXAMPLE.format(areas=list(AREAS), topic=topic or "this niche"))
-    found, _ = llm.complete_json("research", prompt, _validate_watch, video={
-        "url": f"https://www.youtube.com/watch?v={video['id']}", "start": 0, "end": max(5, end),
-        "fps": 1 if kind == "example" else 0.2})
+    if kind == "tutorial":
+        text = transcript(video["id"])
+        if not text:
+            raise RuntimeError("no English subtitles")
+        found, _ = llm.complete_json("research", WATCH_TUTORIAL.format(areas=list(AREAS)).replace(
+            "Watch it and write", "Read it and write") + TRANSCRIPT.format(title=video.get("title", ""), text=text),
+            _validate_watch)
+    else:
+        end = min(float(video.get("duration") or 60), 90)
+        found, _ = llm.complete_json("research", WATCH_EXAMPLE.format(areas=list(AREAS), topic=topic or "this niche"),
+                                     _validate_watch, video={"url": f"https://www.youtube.com/watch?v={video['id']}",
+                                                             "start": 0, "end": max(5, end), "fps": 1})
     found = {**found, "video": {k: video.get(k) for k in ("id", "title", "views", "channel")}, "kind": kind,
              "at": iso(utcnow())}
     f.write_text(json.dumps(found, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -161,17 +193,32 @@ def run(send=True):
             if v["id"] not in seen:
                 seen.add(v["id"])
                 picked.append((v, kind, topic))
-    found, watched = [], 0
+    import time
+    found, watched, failed = [], 0, 0
     for v, kind, topic in picked[:cfg.get("max_videos", 18)]:
-        try:
-            r = watch(v, kind, topic)
-            watched += 1
-            found += [{**x, "from": kind, "video": v["title"][:60]} for x in r["rules"]]
-        except Exception as e:
-            db.log(None, f"Research: couldn't watch {v['title'][:60]!r} ({str(e)[:120]})", "warn")
-    db.kv_set("research_last_run", iso(utcnow()))
+        for attempt in range(2):   # Gemini says "busy" often: one more try after a pause
+            try:
+                r = watch(v, kind, topic)
+                watched += 1
+                found += [{**x, "from": kind, "video": v["title"][:60]} for x in r["rules"]]
+                break
+            except Exception as e:
+                if attempt == 0 and any(w in str(e) for w in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED",
+                                                              "no LLM provider")):
+                    time.sleep(cfg.get("busy_wait_s", 95))   # the router rests a busy provider for 90 s
+                    continue
+                failed += 1
+                db.log(None, f"Research: couldn't study {v['title'][:60]!r} ({str(e)[:120]})", "warn")
+                break
+        time.sleep(cfg.get("pause_s", 8))   # spread the calls: the free quota counts per minute
+    picked_n = len(picked[:cfg.get("max_videos", 18)])
+    # most videos failed (AI busy / out of quota): try again in a few hours instead of a week
+    from .util import utcnow as _now
+    done = watched >= max(1, picked_n // 2)
+    db.kv_set("research_last_run", iso(_now() if done else
+                                       _now() - dt.timedelta(days=cfg.get("every_days", 7)) + dt.timedelta(hours=3)))
     if not found:
-        return "🔎 Research: no videos could be watched this time (Gemini busy or YouTube search failed)."
+        return "🔎 Research: no videos could be studied this time (the AI was busy); trying again in 3 hours."
     old = current()
     merged, _ = llm.complete_json("research_merge", MERGE.format(
         areas=list(AREAS), current=json.dumps(old.get("rules") or [], ensure_ascii=False),

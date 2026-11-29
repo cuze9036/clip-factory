@@ -1,6 +1,7 @@
 """Runs every stage, lane by lane, so one campaign's backlog never blocks another."""
 import datetime as dt
 import json
+import os
 import random
 import time
 import traceback
@@ -316,7 +317,7 @@ def run_once():
             except Exception as e:
                 db.log(None, f"Weekly review failed: {str(e)[:200]}", "warn")
     rs = config.section("research")
-    if rs.get("enabled", True):
+    if rs.get("enabled", True) and not os.environ.get("CLIPFACTORY_TESTING"):   # web + AI, never in tests
         from . import research
         if research.due():
             try:

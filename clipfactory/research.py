@@ -589,7 +589,7 @@ def run(send=True):
     if not new and current().get("rules") and str(current().get("analysed_by", "")).startswith("gemini"):
         return "🔎 Research: nothing new to study right now (YouTube / AI limits); the rulebook stays as it is."
     merged, by = analyse(sources)
-    if not by.startswith("gemini") and any(p["type"] == "gemini" for p in llm.providers()):
+    if not by.startswith("gemini") and config.env("GEMINI_API_KEY", None):
         again = True   # Gemini was out of quota: it does the analysis again in a few hours
         db.kv_set("research_last_run", iso(utcnow() - dt.timedelta(days=every) + dt.timedelta(hours=3)))
     counts = {k: sum(1 for s in sources if s["kind"] == k) for k in ("tutorial", "example", "article")}

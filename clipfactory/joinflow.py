@@ -356,6 +356,9 @@ def looks_like_campaign(text):
 
 def from_feed(text, message_id):
     """One message in #campaign-feed -> a suggestion with Join buttons. Returns the campaign id or None."""
+    from . import discovery
+    if not discovery.enabled():   # finder switched off: announcements make no cards (read again once it's on)
+        return None
     key = f"discord:{message_id}"
     if db.one("SELECT 1 FROM discovered WHERE key=?", key):
         return None

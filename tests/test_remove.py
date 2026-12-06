@@ -86,6 +86,22 @@ class RemoveTest(unittest.TestCase):
             autofix.fix()
         self.assertEqual(db.one("SELECT status FROM posts WHERE id=?", post)["status"], "cancelled")
 
+    def test_finder_switched_off_makes_no_cards_until_it_is_on_again(self):
+        from clipfactory import campaigns, commands, discovery, joinflow
+        post = ("NEW CAMPAIGN: Big Streamer clips - $1.50 per 1K views, $20,000 budget. "
+                "Join here https://whop.com/big-streamer/clips/")
+        data = {"name": "Big Streamer clips", "rate_per_1k": 1.5, "budget_left": 20000, "platforms": ["youtube"]}
+        self.assertIn("is **off**", commands.handle("!finder off"))
+        with mock.patch.object(discovery, "refresh_from_listings") as listings,                 mock.patch.object(campaigns, "extract_from_brief", return_value=(dict(data), "fake")) as ai:
+            self.assertEqual(discovery.run(), 0)                      # the 6-hourly look does nothing
+            self.assertIsNone(joinflow.from_feed(post, 7))            # #campaign-feed makes no card
+            listings.assert_not_called()
+            ai.assert_not_called()
+            self.assertEqual(campaigns.all_campaigns(), [])
+            self.assertIn("is **on**", commands.handle("!finder on"))
+            self.assertIsNotNone(joinflow.from_feed(post, 7))          # read once it's on again
+        self.assertIn("is **on**", commands.handle("!finder"))
+
 
 if __name__ == "__main__":
     unittest.main()

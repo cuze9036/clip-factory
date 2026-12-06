@@ -214,9 +214,15 @@ def _seen(cid, item):
             db.x("UPDATE campaigns SET notes=? WHERE id=?", json.dumps(extra), cid)
 
 
-def run():
+def enabled():
+    """The finder looks for campaigns by itself: on in config and not switched off on Discord (`!finder off`)."""
+    return bool(config.section("discovery").get("enabled")) and not db.kv_get("finder_off")
+
+
+def run(force=False):
+    """force: the owner typed `!find`, so look once even while the finder is switched off."""
     d = config.section("discovery")
-    if not d.get("enabled"):
+    if not force and not enabled():
         return 0
     found = 0
     campaigns.remove_duplicate_suggestions()

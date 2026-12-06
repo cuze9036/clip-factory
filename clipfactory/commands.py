@@ -19,7 +19,7 @@ HELP = """**Clip Factory commands**
 `!campaigns` · `!activate <id>` · `!remove <id>` (or the 🗑 Remove button on its card; `!remove all` = every campaign) · `!pause <id>` · `!resume <id>`
 `!source <campaign id> <YouTube/Twitch channel, folder or video link>` tell a campaign where its content is
 `!add <video link> <campaign id>` clip one video
-`!find` look for new campaigns now · `!emails` Google audit emails from the last 7 days
+`!find` look for new campaigns now · `!finder on|off` the finder that looks by itself · `!emails` Google audit emails from the last 7 days
 `!selftest` check every part of the tool (takes 1-5 min) · `!version` which version is running · `!retry` remake failed clips · `!remake <clip>` remake one clip with the current look"""
 
 
@@ -41,6 +41,7 @@ SLASH = {
     "board": ("Refresh #campaign-updates and #active-campaigns now", None),
     "activate": ("Start a campaign's lane", "campaign number or id"),
     "ignore": ("Hide a campaign", "campaign number or id"),
+    "finder": ("Switch the campaign finder on or off", "on or off"),
     "remove": ("Remove a campaign: it stops and nothing of it posts", "campaign number or id, or 'all'"),
     "pause": ("Pause a lane", "campaign id"),
     "resume": ("Resume a lane", "campaign id"),
@@ -532,8 +533,17 @@ def handle(text):
         if cmd == "!find":
             from . import discovery
             db.kv_set("discovery_last_run", None)
-            n = discovery.run()
+            n = discovery.run(force=True)
             return f"Found {n} new campaign(s) worth a look." if n else "No new campaigns that fit right now."
+        if cmd == "!finder":
+            from . import discovery
+            if args and args[0].lower() in ("on", "off"):
+                db.kv_set("finder_off", args[0].lower() == "off")
+                db.log(None, f"Campaign finder switched {args[0].lower()}")
+            return ("🔎 Campaign finder is **on**: new campaigns show up in #campaign-updates by themselves."
+                    if discovery.enabled() else
+                    "🔎 Campaign finder is **off**: no new campaign cards. `!finder on` turns it back on, "
+                    "`!find` looks once, `!campaign <link>` adds one yourself.")
     except (IndexError, ValueError):
         return "Missing or wrong details. Type `!help`."
     except SystemExit as e:

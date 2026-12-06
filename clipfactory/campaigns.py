@@ -327,9 +327,38 @@ def activate(cid):
     return get(cid)
 
 
+def stop_posts(cid=None, why="campaign removed"):
+    """Posts that didn't go out yet for a removed campaign (or, with no id, for every removed campaign) are
+    cancelled for good: 'cancelled' is never retried, re-queued or handed to Telegram. Returns how many."""
+    where = "campaign_id=?" if cid else "campaign_id IN (SELECT id FROM campaigns WHERE stage='ignored')"
+    args = [cid] if cid else []
+    n = db.one(f"SELECT COUNT(*) n FROM posts WHERE status IN ('queued','manual') AND {where}", *args)["n"]
+    if n:
+        db.x(f"UPDATE posts SET status='cancelled', error=? WHERE status IN ('queued','manual') AND {where}",
+             f"cancelled: {why}", *args)
+        db.x(f"""UPDATE clips SET status='rejected', reject_reason='campaign removed' WHERE status IN
+                 ('review','scheduled') AND {where} AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.clip_id=clips.id
+                 AND p.status IN ('queued','manual','uploaded','posted'))""", *args)
+    return n
+
+
 def ignore(cid):
+    """Remove a campaign: its lane stops, its card leaves Discord, nothing of it posts any more. Files, clips
+    already posted and its numbers stay; `!activate <id>` starts it again."""
     db.x("UPDATE campaigns SET stage='ignored', paused=1 WHERE id=?", cid)
-    db.log(cid, "Campaign ignored")
+    n = stop_posts(cid)
+    db.x("UPDATE clips SET status='rejected', reject_reason='campaign removed' WHERE campaign_id=? AND status='review'",
+         cid)
+    db.kv_set("board_dirty", True)
+    db.log(cid, "Campaign removed" + (f" ({n} waiting post(s) cancelled)" if n else ""))
+    return n
+
+
+def remove_all():
+    """Every campaign that isn't removed yet. Returns (campaigns removed, posts cancelled)."""
+    left = [c for c in all_campaigns() if c.get("stage") != "ignored"]
+    posts = sum(ignore(c["id"]) for c in left) + stop_posts()
+    return len(left), posts
 
 
 def fit(c):

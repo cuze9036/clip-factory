@@ -365,6 +365,8 @@ def hand_off(post, clip):
 
 def run_manual():
     """Posts you make by hand: deliver early to Telegram, remind on Discord shortly before the time."""
+    from . import campaigns
+    campaigns.stop_posts()   # a removed campaign never posts, whatever put a post back in the queue
     cfg = config.section("manual_posting")
     now = utcnow()
     horizon = iso(now + dt.timedelta(hours=cfg.get("deliver_hours_before", 24)))
@@ -403,7 +405,7 @@ def mark_posted(post_id, url):
     db.x("UPDATE posts SET status='posted', url=?, posted_at=?, error=NULL WHERE id=?", url, iso(utcnow()), post_id)
     submit_reminder(post_id)
     for r in db.q("""SELECT c.id FROM clips c WHERE c.status='scheduled' AND NOT EXISTS
-                     (SELECT 1 FROM posts p WHERE p.clip_id=c.id AND p.status NOT IN ('posted','failed'))"""):
+                     (SELECT 1 FROM posts p WHERE p.clip_id=c.id AND p.status NOT IN ('posted','failed','cancelled'))"""):
         db.x("UPDATE clips SET status='posted' WHERE id=?", r["id"])
 
 
@@ -464,7 +466,7 @@ def run_due():
         db.x("UPDATE posts SET status='posted' WHERE id=?", p["id"])
         submit_reminder(p["id"])
     for r in db.q("""SELECT c.id FROM clips c WHERE c.status='scheduled' AND NOT EXISTS
-                     (SELECT 1 FROM posts p WHERE p.clip_id=c.id AND p.status NOT IN ('posted','failed'))"""):
+                     (SELECT 1 FROM posts p WHERE p.clip_id=c.id AND p.status NOT IN ('posted','failed','cancelled'))"""):
         db.x("UPDATE clips SET status='posted' WHERE id=?", r["id"])
     return done
 

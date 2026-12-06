@@ -1,7 +1,7 @@
 """From "which campaigns are live?" to a running lane, with you doing only the Whop part.
 
 1. `!campaign` (no text) or `!live` posts every live campaign as a card: numbers, an "Open campaign" link,
-   "I joined" and "Not for me" buttons.
+   "I joined" and "🗑 Remove" buttons.
 2. You join it on Whop yourself (the tool never touches your Whop account) and tap "I joined".
 3. You paste the campaign page into Discord (no command needed). The AI reads the rules, hashtags, credit and
    footage links, adds the sources and starts the lane. From there everything is automatic.
@@ -70,7 +70,7 @@ def open_link(c):
 
 def buttons(c):
     return [["Open campaign", open_link(c), "link"], ["I joined", f"join:{c['id']}", "green"],
-            ["Not for me", f"ign:{c['id']}", "grey"]]
+            ["🗑 Remove", f"ign:{c['id']}", "red"]]
 
 
 def card(c, n=None):

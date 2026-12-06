@@ -81,7 +81,8 @@ def auto_approve(clip_id):
 def cancel(clip_id):
     """Pull an approved clip before it posts. Posts already live stay up."""
     pending = db.q("SELECT * FROM posts WHERE clip_id=? AND status='queued'", clip_id)
-    db.x("UPDATE posts SET status='failed', error='cancelled by you' WHERE clip_id=? AND status='queued'", clip_id)
+    # 'cancelled', not 'failed': auto-fix retries failed Instagram/Facebook posts, a cancelled one must stay off
+    db.x("UPDATE posts SET status='cancelled', error='cancelled by you' WHERE clip_id=? AND status='queued'", clip_id)
     uploaded = db.one("SELECT COUNT(*) n FROM posts WHERE clip_id=? AND status='uploaded'", clip_id)["n"]
     if not db.one("SELECT 1 FROM posts WHERE clip_id=? AND status IN ('uploaded','posted')", clip_id):
         db.x("UPDATE clips SET status='rejected', reject_reason='cancelled' WHERE id=?", clip_id)

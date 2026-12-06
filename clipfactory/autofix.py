@@ -94,7 +94,9 @@ def fix():
     for platform in ("instagram", "facebook"):
         stuck = db.q(f"""SELECT id FROM posts WHERE platform=? AND mode='auto' AND (
                            (status='queued' AND scheduled_at < '{_ago(1)}') OR
-                           (status='failed' AND scheduled_at >= '{_ago(24)}' AND COALESCE(error,'') NOT LIKE 'skipped%'))""",
+                           (status='failed' AND scheduled_at >= '{_ago(24)}' AND COALESCE(error,'') NOT LIKE 'skipped%'
+                            AND COALESCE(error,'') NOT LIKE 'cancelled%'))
+                         AND campaign_id NOT IN (SELECT id FROM campaigns WHERE stage='ignored')""",
                      platform)
         upcoming = db.q("SELECT id FROM posts WHERE platform=? AND mode='auto' AND status='queued'", platform)
         broken = bool(stuck or upcoming) and not _meta_ok_cached(platform)

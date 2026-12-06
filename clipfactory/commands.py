@@ -16,7 +16,7 @@ HELP = """**Clip Factory commands**
 `!page` what the bot saw on the last campaign page it opened · `!fit [campaign]` the campaign check: can the tool do this campaign, account rules, your to-do (runs again with `!fit <campaign> again`)
 `!captions <campaign> auto|on|off` our captions on that campaign's clips · `!queue` what goes out next, where and when · `!reedit <clip> [what to change]` make a clip again your way · `!remake all` redo every clip that isn't live yet · `!ai` which AI did the work · `!fix` fix what it can now · `!check` problems right now · `!insights` this week's review (also sent by itself every week) · `!study` what our clips taught us (daily, by itself) · `!study help` how to send TikTok/X screenshots
 `!board` refresh #campaign-updates and #active-campaigns now · `!suggested` campaigns the finder found · `!cleanup` remove duplicate suggestions
-`!campaigns` · `!activate <id>` · `!ignore <id>` · `!pause <id>` · `!resume <id>`
+`!campaigns` · `!activate <id>` · `!remove <id>` (or the 🗑 Remove button on its card; `!remove all` = every campaign) · `!pause <id>` · `!resume <id>`
 `!source <campaign id> <YouTube/Twitch channel, folder or video link>` tell a campaign where its content is
 `!add <video link> <campaign id>` clip one video
 `!find` look for new campaigns now · `!emails` Google audit emails from the last 7 days
@@ -41,6 +41,7 @@ SLASH = {
     "board": ("Refresh #campaign-updates and #active-campaigns now", None),
     "activate": ("Start a campaign's lane", "campaign number or id"),
     "ignore": ("Hide a campaign", "campaign number or id"),
+    "remove": ("Remove a campaign: it stops and nothing of it posts", "campaign number or id, or 'all'"),
     "pause": ("Pause a lane", "campaign id"),
     "resume": ("Resume a lane", "campaign id"),
     "source": ("Tell a campaign where its content is", "campaign number or id, then the link or folder"),
@@ -298,10 +299,20 @@ def activate(cid):
 
 
 def ignore(cid):
-    if not campaigns.get(cid):
+    """🗑 Remove on a card, `!remove <id>`, `!ignore <id>`; `!remove all` removes every campaign."""
+    if cid == "all":
+        n, posts = campaigns.remove_all()
+        return (f"🗑 Removed {n} campaign(s)" + (f", cancelled {posts} waiting post(s)" if posts else "")
+                + ". Nothing runs and nothing posts now.") if n or posts else "No campaigns left to remove."
+    c = campaigns.get(cid)
+    if not c:
         return f"No campaign `{cid}`."
-    campaigns.ignore(cid)
-    return f"Ignored `{cid}`."
+    posts = campaigns.ignore(cid)
+    live = db.one("SELECT COUNT(*) n FROM posts WHERE campaign_id=? AND status='uploaded'", cid)["n"]
+    return (f"🗑 Removed **{_short_name(c['name'])}**: stopped, card gone"
+            + (f", {posts} waiting post(s) cancelled" if posts else "") + "."
+            + (f" {live} YouTube Short(s) were already uploaded with a time set: delete them in YouTube Studio."
+               if live else "") + f" To bring it back: `!activate {cid}`.")
 
 
 def handle(text):
@@ -326,7 +337,11 @@ def handle(text):
             return campaign_list()
         if cmd == "!suggested":
             return suggested()
-        if args and cmd in ("!raw", "!activate", "!ignore", "!source", "!pause", "!resume"):
+        if cmd == "!remove":
+            cmd = "!ignore"
+            if not args:
+                return "Which one? `!remove <campaign id>` or `!remove all`."
+        if args and cmd in ("!raw", "!activate", "!ignore", "!source", "!pause", "!resume") and args[0] != "all":
             args[0] = _resolve(args[0])
         if cmd == "!raw":
             c = campaigns.get(args[0])
@@ -682,6 +697,6 @@ def _button(custom_id):
     if kind == "join":
         from . import joinflow
         return joinflow.joined(rest)
-    if kind == "ign":
+    if kind in ("ign", "rm"):
         return ignore(rest)
     return "That button has expired."

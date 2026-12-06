@@ -211,7 +211,8 @@ def plan(max_ai=5):
         running.append({"key": f"running:c:{c['id']}", "tier": "running",
                         "buttons": [["📋 Guide", f"guide:{c['id']}", "grey"], ["🎬 Footage", f"src:{c['id']}", "grey"],
                                     ["▶ Resume" if c["paused"] else "⏸ Pause", f"pause:{c['id']}", "grey"],
-                                    ["💬 Captions: " + campaigns._extra(c).get("captions", "auto"), f"cap:{c['id']}", "grey"]],
+                                    ["💬 Captions: " + campaigns._extra(c).get("captions", "auto"), f"cap:{c['id']}", "grey"],
+                                    ["🗑 Remove", f"rm:{c['id']}", "red"]],
                         "text": card(c, "running", effort(c, allow_ai=False))})
     running.append({"key": "running:summary", "tier": "summary", "buttons": [], "text": (
         f"**Active campaigns** · {own_time(now)}\n"

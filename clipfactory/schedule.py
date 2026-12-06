@@ -8,13 +8,13 @@ from .util import ET, own_time, iso, parse_iso, utcnow
 
 def _taken(platform, account):
     return [parse_iso(r["scheduled_at"]) for r in db.q(
-        "SELECT scheduled_at FROM posts WHERE platform=? AND account=? AND status != 'failed' AND scheduled_at IS NOT NULL",
+        "SELECT scheduled_at FROM posts WHERE platform=? AND account=? AND status NOT IN ('failed','cancelled') AND scheduled_at IS NOT NULL",
         platform, account)]
 
 
 def _campaign_clip_days(campaign_id):
     days = {}
-    for r in db.q("""SELECT DISTINCT clip_id, MIN(scheduled_at) at FROM posts WHERE campaign_id=? AND status != 'failed'
+    for r in db.q("""SELECT DISTINCT clip_id, MIN(scheduled_at) at FROM posts WHERE campaign_id=? AND status NOT IN ('failed','cancelled')
                      GROUP BY clip_id""", campaign_id):
         d = parse_iso(r["at"]).astimezone(ET).date()
         days[d] = days.get(d, 0) + 1
